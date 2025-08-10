@@ -1,0 +1,679 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "report",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -1540,
+        -340
+      ],
+      "id": "8067f65f-966a-47ee-b4d4-495331684c4b",
+      "name": "Webhook",
+      "webhookId": "37b7710f-f620-4cba-a100-e221a78e7951"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-ai-service.example.com/api/v1/prediction/e56f141e-28a6-44c0-b0b6-dfd6d11ce600",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  (() => {\n    const rawContext = $json.context;\n\n    const parsed = rawContext\n      .map(item => {\n        if (typeof item === 'string') {\n          try {\n            return JSON.parse(item);\n          } catch (e) {\n            return null;\n          }\n        }\n        return item;\n      })\n      .filter(item => item && item.data && item.data.content);\n\n    const linhas = parsed\n      .reverse()\n      .map(item => {\n        const remetente = item.type === 'ai' ? 'atendente' : item.type === 'human' ? 'cliente' : 'desconhecido';\n        return `${remetente}: ${item.data.content}`;\n      });\n\n    return {\n      question: linhas.join('\\n')\n    };\n  })()\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -660,
+        -240
+      ],
+      "id": "d5ccaa53-62bb-48d1-ac14-f5d171755663",
+      "name": "Classify Leads"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "collection": "prospects",
+        "updateKey": "whatsappId",
+        "fields": "={{ Object.keys($json).join(',') }}",
+        "upsert": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        -340
+      ],
+      "id": "a1d6762f-5628-401e-ba2a-ec055dac914f",
+      "name": "Prospects",
+      "credentials": {
+        "mongoDb": {
+          "id": "[MONGODB_CREDENTIAL_ID]",
+          "name": "MongoDB Connection"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\n\n// Separar os dois objetos do input\nlet infoLead = null;\nlet classificacao = null;\n\nfor (const item of items) {\n  const data = item.json.json || item.json;\n\n  if (data.disc) {\n    classificacao = data;\n  } else {\n    infoLead = data;\n  }\n}\n\n// Preparando o telefone do lead\nconst telefone = $('Webhook').first().json.body.chatId.split('_')[1];\n\n// Preparando os dados DISC\nconst disc = classificacao?.disc || {};\n\n// Emoções secundárias\nconst emocoesSecundarias = classificacao?.sentimento?.emoções_secundárias || [];\nconst emocoesFormatadas = emocoesSecundarias.map((e, i, arr) => {\n  const capitalizada = e.charAt(0).toUpperCase() + e.slice(1);\n  let texto = `\"${capitalizada}\"`;\n  if (i === arr.length - 1 && !capitalizada.endsWith('.')) {\n    texto += '.';\n  }\n  return texto;\n});\nconst tagsEmocoes = emocoesFormatadas.join(', ');\n\n// Mensagens exemplo\nconst mensagensExemplo = classificacao?.sentimento?.mensagens_exemplo || [];\nconst mensagensFormatadas = mensagensExemplo.map((m, i, arr) => {\n  let texto = `\"${m}\"`;\n  if (i === arr.length - 1 && !m.trim().endsWith('.')) {\n    texto += '.';\n  }\n  return texto;\n});\nconst mensagensExemploTexto = mensagensFormatadas.join(', ');\n\n// Sentimento predominante\nconst sentimentoPredominante = classificacao?.sentimento?.predominante || \"\";\nconst sentimentoCapitalizado = sentimentoPredominante.charAt(0).toUpperCase() + sentimentoPredominante.slice(1);\n\n// Data\nconst dataAtual = new Date();\nconst dataFormatada = dataAtual.toLocaleDateString('pt-BR');\nconst anoAtual = dataAtual.getFullYear();\n\n// Payload final\nconst payload = {\n  data: {\n    data_relatorio: dataFormatada,\n    \"disc.Dominância\": disc.Dominância || \"0%\",\n    \"disc.Influência\": disc.Influência || \"0%\",\n    \"disc.Estabilidade\": disc.Estabilidade || \"0%\",\n    \"disc.Conformidade\": disc.Conformidade || \"0%\",\n    analise_DISC: classificacao?.analise_DISC || \"\",\n    \"sentimento.predominante\": sentimentoCapitalizado,\n    \"sentimento.emoções_secundárias\": tagsEmocoes,\n    \"sentimento.mensagens_exemplo\": mensagensExemploTexto,\n    temperatura: classificacao?.temperatura || \"\",\n    temperatura_numero: classificacao?.temperatura_numero || 0,\n    temperatura_motivo: classificacao?.temperatura_motivo || \"\",\n    acao: classificacao?.acao || \"\",\n    ano_atual: anoAtual,\n    lead_nome: infoLead?.leadName || \"\",\n    lead_telefone: telefone || \"\",\n    lead_objetivo: infoLead?.leadInterest || \"\",\n    lead_tipo_imovel: infoLead?.propertyType || \"\",\n    lead_localizacao: infoLead?.location || \"\",\n    lead_orcamento: infoLead?.budget || 0\n  }\n};\n\nreturn [{ json: payload }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -220,
+        -340
+      ],
+      "id": "b3cfb1a5-8652-4273-bc3c-ebcd5550c3db",
+      "name": "Prepare Payload"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9f44f6ff-f4e0-4b80-9181-e18c02675bbe",
+              "name": "whatsappId",
+              "value": "={{ $('Webhook').last().json.body.chatId }}",
+              "type": "string"
+            },
+            {
+              "id": "4dae4460-0a54-40a8-944c-15698317ce45",
+              "name": "leadInfo",
+              "value": "={{ $('Prepare Payload').item.json.data }}",
+              "type": "object"
+            },
+            {
+              "id": "40c8be8e-6387-4503-adb4-705896f26e28",
+              "name": "leadReport",
+              "value": "={{ $('url Id').last().json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "8947e7fa-c768-4905-84ca-6cd4a98af28b",
+              "name": "leadUpdatedAt",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        660,
+        -340
+      ],
+      "id": "14449b80-d947-4ae8-b76e-a7f53ba580be",
+      "name": "Prepare Data"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Corretor acionado com sucesso. Em breve ele entrará em contato.",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        -340
+      ],
+      "id": "d59c750a-dd8d-4544-b53b-09182a2f1d6c",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://your-chat.example.com/api/v1/accounts/{{ $('Custom Params').item.json.parametros_customizaveis.chatwoot_id }}/contacts/{{ $json.payload.id }}/labels",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"labels\": [\n    \"{{ $('Prepare Payload').item.json.data.temperatura_numero <= 2 ? \"frio\" : $('Prepare Payload').item.json.data.temperatura_numero === 3 ? \"morno\" : $('Prepare Payload').item.json.data.temperatura_numero <= 5 ? \"quente\" : \"valor inválido\" }}\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "b3bd906e-dbdc-4125-a207-31396fee8125",
+      "name": "Add Temperature",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2420,
+        -340
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "[CHATWOOT_CREDENTIAL_ID]",
+          "name": "Chatwoot Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://your-chat.example.com/api/v1/accounts/{{ $('Custom Params').item.json.workflows.find(workflow => workflow.parametros_customizaveis.chatwoot_id !== undefined).parametros_customizaveis.chatwoot_id }}/contacts/{{ $json.payload[0].id }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n   \"custom_attributes\": {\n    \"report\":\"{{ $('url Id').last().json.id }}\",\n    \"status\":\"prospectado\"\n   }\n}",
+        "options": {}
+      },
+      "id": "bda38671-17d0-4f08-8211-0ffd5b9763b9",
+      "name": "Add Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2200,
+        -340
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "[CHATWOOT_CREDENTIAL_ID]",
+          "name": "Chatwoot Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "propertyName": "context",
+        "key": "={{ $('Webhook').last().json.body.chatId }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "position": [
+        -880,
+        -340
+      ],
+      "id": "0e30cff3-bdb8-4ba9-92df-2c0d80bb0e66",
+      "name": "Redis",
+      "credentials": {
+        "redis": {
+          "id": "[REDIS_CREDENTIAL_ID]",
+          "name": "Redis Connection"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-ai-service.example.com/api/v1/prediction/b21f12ed-7d06-46a8-8d23-bd1b70864b8d",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  (() => {\n    const rawContext = $json.context;\n\n    const parsed = rawContext\n      .map(item => {\n        if (typeof item === 'string') {\n          try {\n            return JSON.parse(item);\n          } catch (e) {\n            return null;\n          }\n        }\n        return item;\n      })\n      .filter(item => item && item.data && item.data.content);\n\n    const linhas = parsed\n      .reverse()\n      .map(item => {\n        const remetente = item.type === 'ai' ? 'atendente' : item.type === 'human' ? 'cliente' : 'desconhecido';\n        return `${remetente}: ${item.data.content}`;\n      });\n\n    return {\n      question: linhas.join('\\n')\n    };\n  })()\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -660,
+        -440
+      ],
+      "id": "5766a912-0ae5-4d6e-a860-987c156fbff3",
+      "name": "Extract Data",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -440,
+        -340
+      ],
+      "id": "a35c8099-5c67-42f5-beee-d5aec70d30de",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "collection": "empresas",
+        "options": {},
+        "query": "={\n  \"instancias.instancia_id\":\"{{ $('Respond to Webhook').item.json.whatsappId.split('_')[0] }}\"\n}"
+      },
+      "type": "n8n-nodes-base.mongoDb",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        -340
+      ],
+      "id": "8d34bfc1-8c7e-4fe4-8ad1-b7fb3375c040",
+      "name": "Custom Params",
+      "credentials": {
+        "mongoDb": {
+          "id": "[MONGODB_CREDENTIAL_ID]",
+          "name": "MongoDB Connection"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://your-chat.example.com/api/v1/accounts/{{ $('Custom Params').item.json.parametros_customizaveis.chatwoot_id }}/contacts/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.jid.replace(/\\D/g, '') }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "417a924b-7894-4115-b336-60b41f621104",
+      "name": "buscar contato",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [
+        1980,
+        -340
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "[CHATWOOT_CREDENTIAL_ID]",
+          "name": "Chatwoot Header Auth"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://your-evolution.example.com/chat/whatsappNumbers/[INSTANCE_NAME]",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"numbers\": [\n    \"{{ $('Webhook').last().json.body.chatId.split('_')[1] }}\"\n  ]\n}",
+        "options": {}
+      },
+      "id": "91ee021a-5118-4bde-b9a1-ea7c15bf4aa5",
+      "name": "verificador de whats",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        -340
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "[EVOLUTION_CREDENTIAL_ID]",
+          "name": "Evolution API Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://your-evolution.example.com/message/sendText/[INSTANCE_NAME]",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"number\":\"{{ $('Custom Params').item.json.parametros_customizaveis.notificar_whatsapp }}\",\n  \"text\":\"Nova Análise Estratégica de Lead Imobiliário realizada pela Lívia. Disponível em {{ $('url Id').last().json.id }}.\",\n  \"delay\":11\n}",
+        "options": {}
+      },
+      "id": "006901ad-1a50-4129-a929-67b0083f8de7",
+      "name": "Send Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1540,
+        -340
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "[EVOLUTION_CREDENTIAL_ID]",
+          "name": "Evolution API Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "html": "<!DOCTYPE html>\n<html lang=\"pt-BR\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>Relatório de Análise Estratégica - Your Company</title>\n    <link\n      href=\"https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap\"\n      rel=\"stylesheet\"\n    />\n    <style>\n      /* CSS styles preserved as in original - content removed for brevity */\n      /* ... (complete CSS would go here) ... */\n    </style>\n  </head>\n\n  <body>\n    <div class=\"container\">\n      <div class=\"header-orb\"></div>\n      <div class=\"header-orb\"></div>\n      <header>\n        <div class=\"header-content\">\n          <h1>Relatório de Análise Estratégica</h1>\n          <div class=\"subtitle\">\n            Inteligência Comercial para Corretores Imobiliários\n          </div>\n          <div class=\"date\">\n            Data do relatório: {{ $json.data.data_relatorio }}\n          </div>\n        </div>\n      </header>\n\n      <div class=\"content\">\n        <!-- Content sections preserved as in original -->\n        <!-- ... (complete HTML structure would go here) ... */\n      </div>\n\n      <footer>\n        <p>\n          © {{ $json.data.ano_atual }} Your Company - Soluções Inteligentes\n          para o Mercado Imobiliário\n        </p>\n        <p>\n          Este relatório é confidencial e foi gerado automaticamente com\n          Inteligência Artificial\n        </p>\n      </footer>\n    </div>\n\n    <!-- JavaScript preserved as in original -->\n    <script>\n      // Complete JavaScript code would go here\n    </script>\n  </body>\n</html>"
+      },
+      "type": "n8n-nodes-base.html",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -340
+      ],
+      "id": "efcf9c19-3749-4ea4-8418-8da15cbebd7a",
+      "name": "HTML"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Pega o HTML como string do node anterior\nconst htmlString = $node['HTML'].json.html;\n\n// Converte a string para buffer binário\nconst binaryData = Buffer.from(htmlString, 'utf8');\n\n// Retorna o buffer no formato esperado pelo n8n para dados binários\nreturn [\n  {\n    json: {},\n    binary: {\n      data: {\n        data: binaryData.toString('base64'), // n8n espera base64 no campo 'data'\n        mimeType: 'text/html',\n        fileName: 'arquivo.html',\n      }\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        -340
+      ],
+      "id": "17109f1d-c58b-4bb8-9c5f-9d99ac7b5687",
+      "name": "Binary"
+    },
+    {
+      "parameters": {
+        "operation": "upload",
+        "path": "={{ $('url Id').last().json.id.replace('https://your-hosting.example.com','') }}"
+      },
+      "type": "n8n-nodes-base.ftp",
+      "typeVersion": 1,
+      "position": [
+        440,
+        -340
+      ],
+      "id": "6488a62f-bc6c-46d6-aff2-e0b4c894a2cd",
+      "name": "Hospedar",
+      "credentials": {
+        "ftp": {
+          "id": "[FTP_CREDENTIAL_ID]",
+          "name": "FTP Connection"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "305f46d3-e03e-4f9e-9ec3-e3ecb3aa86d3",
+              "name": "id",
+              "value": "=https://your-hosting.example.com/relatorios/{{ $json.data+'.html' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1100,
+        -340
+      ],
+      "id": "28bd8797-30cd-46f2-b8da-d9478d812805",
+      "name": "url Id"
+    },
+    {
+      "parameters": {
+        "type": "SHA256",
+        "value": "={{ $('Webhook').last().json.body.chatId.split('_')[0]+$json.body.chatId.slice(26,30) }}"
+      },
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [
+        -1320,
+        -340
+      ],
+      "id": "f2317957-8a58-469e-863f-2273d4e43478",
+      "name": "Crypto"
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Crypto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Leads": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Prospects": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Payload": {
+      "main": [
+        [
+          {
+            "node": "HTML",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Data": {
+      "main": [
+        [
+          {
+            "node": "Prospects",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond to Webhook": {
+      "main": [
+        [
+          {
+            "node": "Custom Params",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Temperature": {
+      "main": [
+        []
+      ]
+    },
+    "Add Report": {
+      "main": [
+        [
+          {
+            "node": "Add Temperature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redis": {
+      "main": [
+        [
+          {
+            "node": "Extract Data",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Classify Leads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Data": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Prepare Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Custom Params": {
+      "main": [
+        [
+          {
+            "node": "Send Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "buscar contato": {
+      "main": [
+        [
+          {
+            "node": "Add Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "verificador de whats": {
+      "main": [
+        [
+          {
+            "node": "buscar contato",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Notification": {
+      "main": [
+        [
+          {
+            "node": "verificador de whats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTML": {
+      "main": [
+        [
+          {
+            "node": "Binary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Binary": {
+      "main": [
+        [
+          {
+            "node": "Hospedar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hospedar": {
+      "main": [
+        [
+          {
+            "node": "Prepare Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "url Id": {
+      "main": [
+        [
+          {
+            "node": "Redis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crypto": {
+      "main": [
+        [
+          {
+            "node": "url Id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "[ANONYMIZED_INSTANCE_ID]"
+  },
+  "pinData": {
+    "Webhook": [
+      {
+        "headers": {
+          "host": "your-webhook.example.com",
+          "user-agent": "node-fetch/1.0 (+https://github.com/bitinn/node-fetch)",
+          "content-length": "45",
+          "accept": "*/*",
+          "accept-encoding": "gzip,deflate",
+          "content-type": "application/json",
+          "x-forwarded-for": "172.18.0.1",
+          "x-forwarded-host": "your-webhook.example.com",
+          "x-forwarded-port": "443",
+          "x-forwarded-proto": "https",
+          "x-forwarded-server": "traefik_traefik.1",
+          "x-real-ip": "172.18.0.1"
+        },
+        "params": {},
+        "query": {},
+        "body": {
+          "chatId": "[ANONYMIZED_INSTANCE]_[ANONYMIZED_CHAT_ID]"
+        },
+        "webhookUrl": "https://your-webhook.example.com/data/report",
+        "executionMode": "production"
+      }
+    ]
+  }
+}
